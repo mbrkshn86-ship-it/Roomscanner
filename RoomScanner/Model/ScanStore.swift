@@ -1,7 +1,7 @@
 import Foundation
 
 enum ScanKind: String, Codable, Hashable {
-    case room, objectPolygons, objectColor, objectModel
+    case room, objectPolygons, objectColor, objectDots, objectModel
     var isObject: Bool { self != .room }
 }
 
