@@ -1,11 +1,43 @@
 import Foundation
 
+enum ScanKind: String, Codable, Hashable {
+    case room, objectPolygons, objectModel
+    var isObject: Bool { self != .room }
+}
+
+extension ScanKind: Identifiable {
+    var id: String { rawValue }
+}
+
 struct ScanMeta: Codable, Identifiable, Equatable, Hashable {
     let id: UUID
     var name: String
     let created: Date
     var area: Float
     var isMerged: Bool
+    var kind: ScanKind = .room
+    /// Object size in metres (width, depth, height); nil for rooms.
+    var size: SIMD3<Float>? = nil
+
+    init(id: UUID, name: String, created: Date, area: Float, isMerged: Bool,
+         kind: ScanKind = .room, size: SIMD3<Float>? = nil) {
+        self.id = id; self.name = name; self.created = created
+        self.area = area; self.isMerged = isMerged; self.kind = kind; self.size = size
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, created, area, isMerged, kind, size }
+
+    // Scans saved before objects existed have no kind or size: they are rooms.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        created = try c.decode(Date.self, forKey: .created)
+        area = try c.decode(Float.self, forKey: .area)
+        isMerged = try c.decode(Bool.self, forKey: .isMerged)
+        kind = try c.decodeIfPresent(ScanKind.self, forKey: .kind) ?? .room
+        size = try c.decodeIfPresent(SIMD3<Float>.self, forKey: .size)
+    }
 }
 
 /// One folder per scan under Documents/Scans/<uuid>/:
@@ -53,13 +85,16 @@ final class ScanStore: ObservableObject {
     }
 
     @discardableResult
-    func save(name: String, plan: PlanGeometry, roomJSON: Data?, usdzURL source: URL?, isMerged: Bool) throws -> ScanMeta {
+    func save(name: String, plan: PlanGeometry, roomJSON: Data?, usdzURL source: URL?, isMerged: Bool,
+              kind: ScanKind = .room, size: SIMD3<Float>? = nil) throws -> ScanMeta {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let meta = ScanMeta(id: UUID(),
-                            name: trimmed.isEmpty ? "Room \(scans.count + 1)" : trimmed,
+                            name: trimmed.isEmpty ? "\(kind.isObject ? "Object" : "Room") \(scans.filter { $0.kind.isObject == kind.isObject }.count + 1)" : trimmed,
                             created: Date(),
                             area: plan.area,
-                            isMerged: isMerged)
+                            isMerged: isMerged,
+                            kind: kind,
+                            size: size)
         let dir = folder(for: meta.id)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         do {
