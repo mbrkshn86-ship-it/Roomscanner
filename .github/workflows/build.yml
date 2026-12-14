@@ -1,0 +1,45 @@
+name: Build app
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Run tests on the iPhone simulator
+        run: |
+          set -o pipefail
+          DEST=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcodebuild test -project RoomScanner.xcodeproj -scheme RoomScanner \
+            -destination "id=$DEST" CODE_SIGNING_ALLOWED=NO | tee test.log | grep -E "error:|Test Case|Executed|\*\* TEST" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" test.log
+
+      - name: Build the app for iPhone (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build -project RoomScanner.xcodeproj -scheme RoomScanner \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -30
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/RoomScanner.app Payload/
+          zip -qry RoomScanner.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RoomScanner-ipa
+          path: RoomScanner.ipa
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-log
+          path: test.log
