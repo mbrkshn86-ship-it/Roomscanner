@@ -12,6 +12,7 @@ final class ExporterTests: XCTestCase {
         XCTAssertEqual(Exporter.formats(for: .objectPolygons), ["usdz", "obj", "ply", "stl"])
         XCTAssertEqual(Exporter.formats(for: .objectColor), ["usdz", "obj", "ply", "stl"])
         XCTAssertEqual(Exporter.formats(for: .objectModel), ["usdz", "obj", "ply", "stl"])
+        XCTAssertEqual(Exporter.formats(for: .objectDots), ["usdz", "ply", "obj"])
         XCTAssertEqual(Exporter.formats(for: .room), ["usdz", "obj", "pdf"])
     }
 

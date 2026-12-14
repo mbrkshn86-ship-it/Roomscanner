@@ -126,4 +126,44 @@ final class MeshTests: XCTestCase {
         let back = try JSONDecoder().decode(MeshData.self, from: JSONEncoder().encode(m))
         XCTAssertEqual(back, m)
     }
+
+    func testPointCloudMergesNearbyDots() {
+        var cloud = PointCloud(cell: 0.01)
+        cloud.add([0.001, 0.001, 0.001], color: [1, 0, 0])
+        cloud.add([0.003, 0.003, 0.003], color: [0, 0, 1])
+        cloud.add([0.5, 0.5, 0.5], color: [0, 1, 0])
+        XCTAssertEqual(cloud.count, 2)
+        let m = cloud.mesh
+        XCTAssertTrue(m.isPointCloud)
+        XCTAssertTrue(m.hasColors)
+        let i = m.vertices.firstIndex { $0.x < 0.1 }!
+        XCTAssertEqual(m.vertices[i].x, 0.002, accuracy: 0.0001)
+        XCTAssertEqual(m.colors[i], SIMD3<Float>(0.5, 0, 0.5))
+    }
+
+    func testPointCloudCap() {
+        var cloud = PointCloud(cell: 0.01, maxDots: 2)
+        cloud.add([0, 0, 0], color: [1, 1, 1]); cloud.add([1, 0, 0], color: [1, 1, 1]); cloud.add([2, 0, 0], color: [1, 1, 1])
+        XCTAssertEqual(cloud.count, 2)
+    }
+
+    func testUnprojectCentreAndOffset() {
+        // The image centre at 1 m is straight ahead (−z in ARKit camera space).
+        XCTAssertEqual(PointCloud.unproject(u: 960, v: 720, depth: 1, fx: 1000, fy: 1000, cx: 960, cy: 720),
+                       SIMD3<Float>(0, 0, -1))
+        // 100 px right and 100 px down at 2 m → 0.2 m right, 0.2 m below.
+        let p = PointCloud.unproject(u: 1060, v: 820, depth: 2, fx: 1000, fy: 1000, cx: 960, cy: 720)
+        XCTAssertEqual(p.x, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(p.y, -0.2, accuracy: 0.0001)
+        XCTAssertEqual(p.z, -2, accuracy: 0.0001)
+    }
+
+    func testPointCloudWritesUSDZAndPLY() throws {
+        var cloud = PointCloud(cell: 0.01)
+        cloud.add([0, 0, 0], color: [1, 0, 0]); cloud.add([0.1, 0, 0], color: [0, 1, 0])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).usdz")
+        try MeshWriter.writeUSDZ(cloud.mesh, to: url)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertTrue(MeshExport.ply(cloud.mesh).contains("element face 0"))
+    }
 }
