@@ -8,6 +8,7 @@ struct ScanDetailView: View {
     @State private var shareURLs: [URL] = []
 
     @State private var wireframe = false
+    @State private var style: MeshStyle = .solid
 
     var body: some View {
         VStack(spacing: 8) {
@@ -17,11 +18,20 @@ struct ScanDetailView: View {
                         Label(MeshMath.formatSize(size), systemImage: "ruler").font(.subheadline)
                     }
                     Spacer()
-                    Toggle("Wireframe", isOn: $wireframe).fixedSize()
+                    if store.mesh(for: meta.id) == nil {
+                        Toggle("Wireframe", isOn: $wireframe).fixedSize()
+                    }
                 }
                 .padding(.horizontal)
                 if let mesh = store.mesh(for: meta.id) {
-                    MeshView(mesh: mesh, wireframe: wireframe)
+                    if !mesh.isPointCloud {
+                        Picker("Style", selection: $style) {
+                            ForEach(MeshStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                    }
+                    MeshView(mesh: mesh, style: mesh.isPointCloud ? .dots : style)
                 } else {
                     ModelView(url: store.usdzURL(for: meta.id), wireframe: wireframe)
                 }
@@ -86,10 +96,16 @@ struct ModelView: View {
 }
 
 /// Shows a LiDAR object straight from its saved mesh, so its colours always appear.
+enum MeshStyle: String, CaseIterable {
+    case solid = "Solid", wireframe = "Wireframe", dots = "Dots"
+}
+
 struct MeshView: View {
     let mesh: MeshData
-    var wireframe = false
+    var style: MeshStyle = .solid
     @State private var scene: SCNScene?
+    @State private var solidNode: SCNNode?
+    @State private var dotsNode: SCNNode?
 
     var body: some View {
         Group {
@@ -100,18 +116,25 @@ struct MeshView: View {
             }
         }
         .task {
+            let centred = MeshWriter.centred(mesh)
             let s = SCNScene()
-            s.rootNode.addChildNode(MeshWriter.node(for: MeshWriter.centred(mesh)))
+            let solid = MeshWriter.node(for: centred)
+            let dots = MeshWriter.dotsNode(for: centred)
+            s.rootNode.addChildNode(solid)
+            s.rootNode.addChildNode(dots)
+            solidNode = solid
+            dotsNode = dots
             scene = s
             apply()
         }
-        .onChange(of: wireframe) { _, _ in apply() }
+        .onChange(of: style) { _, _ in apply() }
     }
 
+    /// Solid surfaces, polygon edges, or just the corner dots.
     private func apply() {
-        scene?.rootNode.enumerateHierarchy { node, _ in
-            node.geometry?.materials.forEach { $0.fillMode = wireframe ? .lines : .fill }
-        }
+        solidNode?.isHidden = style == .dots && !mesh.isPointCloud
+        dotsNode?.isHidden = style != .dots || mesh.isPointCloud
+        solidNode?.geometry?.materials.forEach { $0.fillMode = style == .wireframe ? .lines : .fill }
     }
 }
 
