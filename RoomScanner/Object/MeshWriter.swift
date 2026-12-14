@@ -13,27 +13,42 @@ enum MeshWriterError: LocalizedError {
 }
 
 enum MeshWriter {
-    /// A SceneKit node for the mesh, light grey, both sides visible.
+    /// A SceneKit node for the mesh: real vertex colours when it has them, light grey otherwise.
     static func node(for mesh: MeshData) -> SCNNode {
-        let source = SCNGeometrySource(vertices: mesh.vertices.map { SCNVector3($0.x, $0.y, $0.z) })
+        var sources = [SCNGeometrySource(vertices: mesh.vertices.map { SCNVector3($0.x, $0.y, $0.z) })]
+        if mesh.hasColors {
+            let rgba = mesh.colors.flatMap { [$0.x, $0.y, $0.z, Float(1)] }
+            let data = rgba.withUnsafeBufferPointer { Data(buffer: $0) }
+            sources.append(SCNGeometrySource(data: data, semantic: .color, vectorCount: mesh.colors.count,
+                                             usesFloatComponents: true, componentsPerVector: 4,
+                                             bytesPerComponent: MemoryLayout<Float>.size, dataOffset: 0,
+                                             dataStride: MemoryLayout<Float>.size * 4))
+        }
         let indices = mesh.faces.flatMap { [$0.x, $0.y, $0.z] }
         let element = SCNGeometryElement(indices: indices, primitiveType: .triangles)
-        let geometry = SCNGeometry(sources: [source], elements: [element])
+        let geometry = SCNGeometry(sources: sources, elements: [element])
         let material = SCNMaterial()
-        material.diffuse.contents = UIColor(white: 0.8, alpha: 1)
+        material.diffuse.contents = mesh.hasColors ? UIColor.white : UIColor(white: 0.8, alpha: 1)
+        material.lightingModel = mesh.hasColors ? .constant : .blinn
         material.isDoubleSided = true
         geometry.materials = [material]
         return SCNNode(geometry: geometry)
     }
 
-    /// Writes the mesh as a .usdz file. The mesh is moved so its centre sits at the origin.
+    /// Moves the mesh so it stands on the origin (centre in x/z, bottom at y = 0).
+    static func centred(_ mesh: MeshData) -> MeshData {
+        guard let b = MeshMath.bounds(mesh.vertices) else { return mesh }
+        let shift = SIMD3<Float>((b.min.x + b.max.x) / 2, b.min.y, (b.min.z + b.max.z) / 2)
+        var out = mesh
+        out.vertices = mesh.vertices.map { $0 - shift }
+        return out
+    }
+
+    /// Writes the mesh as a .usdz file (already centred by the caller or not).
     static func writeUSDZ(_ mesh: MeshData, to url: URL) throws {
-        guard !mesh.isEmpty, let b = MeshMath.bounds(mesh.vertices) else { throw MeshWriterError.empty }
-        let centre = (b.min + b.max) / 2
-        var centred = mesh
-        centred.vertices = mesh.vertices.map { $0 - SIMD3(centre.x, b.min.y, centre.z) }
+        guard !mesh.isEmpty else { throw MeshWriterError.empty }
         let scene = SCNScene()
-        scene.rootNode.addChildNode(node(for: centred))
+        scene.rootNode.addChildNode(node(for: centred(mesh)))
         try? FileManager.default.removeItem(at: url)
         guard scene.write(to: url, options: nil, delegate: nil, progressHandler: nil),
               FileManager.default.fileExists(atPath: url.path) else { throw MeshWriterError.writeFailed }

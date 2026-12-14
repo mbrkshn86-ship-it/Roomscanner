@@ -2,6 +2,7 @@ import SwiftUI
 
 #if targetEnvironment(simulator)
 struct PhotoCaptureScreen: View {
+    static var isAvailable: Bool { false }
     var body: some View {
         UnsupportedView(title: "Not on the simulator", message: "Object Capture needs a real iPhone.")
     }
@@ -123,6 +124,9 @@ final class PhotoCaptureModel: ObservableObject {
 }
 
 struct PhotoCaptureScreen: View {
+    /// Apple turns Object Capture off on some phones and iOS versions; only offer it where it's on.
+    static var isAvailable: Bool { ObjectCaptureSession.isSupported }
+
     @EnvironmentObject private var store: ScanStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = PhotoCaptureModel()
