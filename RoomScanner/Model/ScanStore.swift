@@ -1,7 +1,7 @@
 import Foundation
 
 enum ScanKind: String, Codable, Hashable {
-    case room, objectPolygons, objectModel
+    case room, objectPolygons, objectColor, objectModel
     var isObject: Bool { self != .room }
 }
 
@@ -64,6 +64,13 @@ final class ScanStore: ObservableObject {
     private func metaURL(_ id: UUID) -> URL { folder(for: id).appendingPathComponent("meta.json") }
     private func planURL(_ id: UUID) -> URL { folder(for: id).appendingPathComponent("plan.json") }
     private func roomURL(_ id: UUID) -> URL { folder(for: id).appendingPathComponent("room.json") }
+    private func meshURL(_ id: UUID) -> URL { folder(for: id).appendingPathComponent("mesh.json") }
+
+    /// The object's own mesh (with colours), saved for LiDAR object scans.
+    func mesh(for id: UUID) -> MeshData? {
+        guard let data = try? Data(contentsOf: meshURL(id)) else { return nil }
+        return try? JSONDecoder().decode(MeshData.self, from: data)
+    }
 
     func plan(for id: UUID) -> PlanGeometry? {
         guard let data = try? Data(contentsOf: planURL(id)) else { return nil }
@@ -86,7 +93,7 @@ final class ScanStore: ObservableObject {
 
     @discardableResult
     func save(name: String, plan: PlanGeometry, roomJSON: Data?, usdzURL source: URL?, isMerged: Bool,
-              kind: ScanKind = .room, size: SIMD3<Float>? = nil) throws -> ScanMeta {
+              kind: ScanKind = .room, size: SIMD3<Float>? = nil, mesh: MeshData? = nil) throws -> ScanMeta {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let meta = ScanMeta(id: UUID(),
                             name: trimmed.isEmpty ? "\(kind.isObject ? "Object" : "Room") \(scans.filter { $0.kind.isObject == kind.isObject }.count + 1)" : trimmed,
@@ -100,6 +107,7 @@ final class ScanStore: ObservableObject {
         do {
             try JSONEncoder().encode(plan).write(to: planURL(meta.id), options: .atomic)
             if let roomJSON { try roomJSON.write(to: roomURL(meta.id), options: .atomic) }
+            if let mesh { try JSONEncoder().encode(mesh).write(to: meshURL(meta.id), options: .atomic) }
             if let source { try fm.copyItem(at: source, to: usdzURL(for: meta.id)) }
             // meta.json goes last: a folder without it is an unfinished save and is ignored.
             try JSONEncoder().encode(meta).write(to: metaURL(meta.id), options: .atomic)
