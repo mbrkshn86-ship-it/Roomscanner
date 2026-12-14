@@ -41,6 +41,8 @@ struct ScanListView: View {
                                 }
                                 if scan.kind == .objectPolygons {
                                     Image(systemName: "triangle").foregroundStyle(.secondary)
+                                } else if scan.kind == .objectColor {
+                                    Image(systemName: "paintpalette").foregroundStyle(.secondary)
                                 } else if scan.kind == .objectModel {
                                     Image(systemName: "camera.macro").foregroundStyle(.secondary)
                                 }
@@ -94,14 +96,21 @@ struct ScanListView: View {
             .environment(\.editMode, $editMode)
             .fullScreenCover(isPresented: $showCapture) { CaptureScreen() }
             .fullScreenCover(item: $objectMode) { mode in
-                if mode == .objectPolygons { PolygonCaptureScreen() } else { PhotoCaptureScreen() }
+                switch mode {
+                case .objectPolygons: PolygonCaptureScreen(colorize: false)
+                case .objectColor: PolygonCaptureScreen(colorize: true)
+                default: PhotoCaptureScreen()
+                }
             }
             .confirmationDialog("Scan an object", isPresented: $askObjectMode, titleVisibility: .visible) {
                 Button("LiDAR polygons") { objectMode = .objectPolygons }
-                Button("Real model (textured)") { objectMode = .objectModel }
+                Button("Real colours") { objectMode = .objectColor }
+                if PhotoCaptureScreen.isAvailable {
+                    Button("Apple Object Capture") { objectMode = .objectModel }
+                }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("LiDAR polygons is quick and shows the raw mesh. Real model takes a few minutes and keeps the real colours.")
+                Text("LiDAR polygons shows the raw mesh. Real colours paints it with what the camera sees. Both work best on objects from about 20 cm up.")
             }
             .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Name", text: $newName)
