@@ -20,7 +20,11 @@ struct ScanDetailView: View {
                     Toggle("Wireframe", isOn: $wireframe).fixedSize()
                 }
                 .padding(.horizontal)
-                ModelView(url: store.usdzURL(for: meta.id), wireframe: wireframe)
+                if let mesh = store.mesh(for: meta.id) {
+                    MeshView(mesh: mesh, wireframe: wireframe)
+                } else {
+                    ModelView(url: store.usdzURL(for: meta.id), wireframe: wireframe)
+                }
             } else {
                 Picker("View", selection: $tab) {
                     Text("3D").tag(0)
@@ -75,6 +79,36 @@ struct ModelView: View {
 
     /// Shows the mesh as polygon edges (lines) or as solid surfaces.
     private func applyWireframe() {
+        scene?.rootNode.enumerateHierarchy { node, _ in
+            node.geometry?.materials.forEach { $0.fillMode = wireframe ? .lines : .fill }
+        }
+    }
+}
+
+/// Shows a LiDAR object straight from its saved mesh, so its colours always appear.
+struct MeshView: View {
+    let mesh: MeshData
+    var wireframe = false
+    @State private var scene: SCNScene?
+
+    var body: some View {
+        Group {
+            if let scene {
+                SceneView(scene: scene, options: [.allowsCameraControl, .autoenablesDefaultLighting])
+            } else {
+                ProgressView()
+            }
+        }
+        .task {
+            let s = SCNScene()
+            s.rootNode.addChildNode(MeshWriter.node(for: MeshWriter.centred(mesh)))
+            scene = s
+            apply()
+        }
+        .onChange(of: wireframe) { _, _ in apply() }
+    }
+
+    private func apply() {
         scene?.rootNode.enumerateHierarchy { node, _ in
             node.geometry?.materials.forEach { $0.fillMode = wireframe ? .lines : .fill }
         }
