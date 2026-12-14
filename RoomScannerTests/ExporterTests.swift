@@ -9,8 +9,9 @@ final class ExporterTests: XCTestCase {
     }
 
     func testExportKindsForObject() {
-        XCTAssertEqual(Exporter.formats(for: .objectPolygons), ["usdz", "obj", "stl"])
-        XCTAssertEqual(Exporter.formats(for: .objectModel), ["usdz", "obj", "stl"])
+        XCTAssertEqual(Exporter.formats(for: .objectPolygons), ["usdz", "obj", "ply", "stl"])
+        XCTAssertEqual(Exporter.formats(for: .objectColor), ["usdz", "obj", "ply", "stl"])
+        XCTAssertEqual(Exporter.formats(for: .objectModel), ["usdz", "obj", "ply", "stl"])
         XCTAssertEqual(Exporter.formats(for: .room), ["usdz", "obj", "pdf"])
     }
 
