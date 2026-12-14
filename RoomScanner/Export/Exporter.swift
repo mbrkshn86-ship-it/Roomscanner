@@ -4,7 +4,7 @@ import UIKit
 enum Exporter {
     /// File types offered in the share sheet for each kind of scan.
     static func formats(for kind: ScanKind) -> [String] {
-        kind.isObject ? ["usdz", "obj", "stl"] : ["usdz", "obj", "pdf"]
+        kind.isObject ? ["usdz", "obj", "ply", "stl"] : ["usdz", "obj", "pdf"]
     }
 
     /// Prepares the files offered in the share sheet. Anything that fails to export is simply left out.
@@ -17,6 +17,7 @@ enum Exporter {
         let base = fileSafe(meta.name)
         let usdz = store.usdzURL(for: meta.id)
         let hasModel = fm.fileExists(atPath: usdz.path)
+        let mesh = store.mesh(for: meta.id).map(MeshWriter.centred)
         var urls: [URL] = []
 
         for ext in formats(for: meta.kind) {
@@ -28,6 +29,14 @@ enum Exporter {
                 if let plan = store.plan(for: meta.id), let pdf = try? pdfFile(meta: meta, plan: plan, to: target) {
                     urls.append(pdf)
                 }
+            case "obj" where mesh != nil:
+                if (try? MeshExport.obj(mesh!).write(to: target, atomically: true, encoding: .utf8)) != nil { urls.append(target) }
+            case "ply" where mesh != nil:
+                if (try? MeshExport.ply(mesh!).write(to: target, atomically: true, encoding: .utf8)) != nil { urls.append(target) }
+            case "stl" where mesh != nil:
+                if (try? MeshExport.stl(mesh!).write(to: target)) != nil { urls.append(target) }
+            case "ply":
+                break // PLY is only written from the object's own mesh.
             default:
                 if hasModel, let out = try? convert(fromUSDZ: usdz, to: target) { urls.append(out) }
             }
