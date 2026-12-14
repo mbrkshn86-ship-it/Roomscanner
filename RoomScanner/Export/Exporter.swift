@@ -2,8 +2,12 @@ import ModelIO
 import UIKit
 
 enum Exporter {
-    /// Prepares the files offered in the share sheet: USDZ, OBJ and a PDF floor plan.
-    /// Anything that fails to export is simply left out.
+    /// File types offered in the share sheet for each kind of scan.
+    static func formats(for kind: ScanKind) -> [String] {
+        kind.isObject ? ["usdz", "obj", "stl"] : ["usdz", "obj", "pdf"]
+    }
+
+    /// Prepares the files offered in the share sheet. Anything that fails to export is simply left out.
     @MainActor
     static func files(for meta: ScanMeta, store: ScanStore) -> [URL] {
         let fm = FileManager.default
@@ -11,19 +15,22 @@ enum Exporter {
         try? fm.removeItem(at: dir)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let base = fileSafe(meta.name)
+        let usdz = store.usdzURL(for: meta.id)
+        let hasModel = fm.fileExists(atPath: usdz.path)
         var urls: [URL] = []
 
-        let usdz = store.usdzURL(for: meta.id)
-        if fm.fileExists(atPath: usdz.path) {
-            let named = dir.appendingPathComponent("\(base).usdz")
-            if (try? fm.copyItem(at: usdz, to: named)) != nil { urls.append(named) }
-            if let obj = try? objFile(fromUSDZ: usdz, to: dir.appendingPathComponent("\(base).obj")) {
-                urls.append(obj)
+        for ext in formats(for: meta.kind) {
+            let target = dir.appendingPathComponent("\(base).\(ext)")
+            switch ext {
+            case "usdz":
+                if hasModel, (try? fm.copyItem(at: usdz, to: target)) != nil { urls.append(target) }
+            case "pdf":
+                if let plan = store.plan(for: meta.id), let pdf = try? pdfFile(meta: meta, plan: plan, to: target) {
+                    urls.append(pdf)
+                }
+            default:
+                if hasModel, let out = try? convert(fromUSDZ: usdz, to: target) { urls.append(out) }
             }
-        }
-        if let plan = store.plan(for: meta.id),
-           let pdf = try? pdfFile(meta: meta, plan: plan, to: dir.appendingPathComponent("\(base).pdf")) {
-            urls.append(pdf)
         }
         return urls
     }
@@ -36,7 +43,8 @@ enum Exporter {
         return cleaned.isEmpty ? "Room" : cleaned
     }
 
-    static func objFile(fromUSDZ source: URL, to destination: URL) throws -> URL {
+    /// Converts a .usdz into whatever format the destination's extension names (obj, stl…).
+    static func convert(fromUSDZ source: URL, to destination: URL) throws -> URL {
         let asset = MDLAsset(url: source)
         try asset.export(to: destination)
         return destination
