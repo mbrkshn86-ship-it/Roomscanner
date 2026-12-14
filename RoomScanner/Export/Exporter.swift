@@ -4,7 +4,11 @@ import UIKit
 enum Exporter {
     /// File types offered in the share sheet for each kind of scan.
     static func formats(for kind: ScanKind) -> [String] {
-        kind.isObject ? ["usdz", "obj", "ply", "stl"] : ["usdz", "obj", "pdf"]
+        switch kind {
+        case .room: return ["usdz", "obj", "pdf"]
+        case .objectDots: return ["usdz", "ply", "obj"]
+        default: return ["usdz", "obj", "ply", "stl"]
+        }
     }
 
     /// Prepares the files offered in the share sheet. Anything that fails to export is simply left out.
@@ -33,7 +37,7 @@ enum Exporter {
                 if (try? MeshExport.obj(mesh!).write(to: target, atomically: true, encoding: .utf8)) != nil { urls.append(target) }
             case "ply" where mesh != nil:
                 if (try? MeshExport.ply(mesh!).write(to: target, atomically: true, encoding: .utf8)) != nil { urls.append(target) }
-            case "stl" where mesh != nil:
+            case "stl" where mesh != nil && !mesh!.isPointCloud:
                 if (try? MeshExport.stl(mesh!).write(to: target)) != nil { urls.append(target) }
             case "ply":
                 break // PLY is only written from the object's own mesh.
