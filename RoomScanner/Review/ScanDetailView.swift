@@ -7,21 +7,35 @@ struct ScanDetailView: View {
     @State private var tab = 0
     @State private var shareURLs: [URL] = []
 
+    @State private var wireframe = false
+
     var body: some View {
         VStack(spacing: 8) {
-            Picker("View", selection: $tab) {
-                Text("3D").tag(0)
-                Text("Plan").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-
-            if tab == 0 {
-                ModelView(url: store.usdzURL(for: meta.id))
-            } else if let plan = store.plan(for: meta.id) {
-                FloorPlanView(plan: plan)
+            if meta.kind.isObject {
+                HStack {
+                    if let size = meta.size {
+                        Label(MeshMath.formatSize(size), systemImage: "ruler").font(.subheadline)
+                    }
+                    Spacer()
+                    Toggle("Wireframe", isOn: $wireframe).fixedSize()
+                }
+                .padding(.horizontal)
+                ModelView(url: store.usdzURL(for: meta.id), wireframe: wireframe)
             } else {
-                ContentUnavailableView("No floor plan", systemImage: "square.dashed")
+                Picker("View", selection: $tab) {
+                    Text("3D").tag(0)
+                    Text("Plan").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+
+                if tab == 0 {
+                    ModelView(url: store.usdzURL(for: meta.id))
+                } else if let plan = store.plan(for: meta.id) {
+                    FloorPlanView(plan: plan)
+                } else {
+                    ContentUnavailableView("No floor plan", systemImage: "square.dashed")
+                }
             }
         }
         .navigationTitle(meta.name)
@@ -37,6 +51,7 @@ struct ScanDetailView: View {
 
 struct ModelView: View {
     let url: URL
+    var wireframe = false
     @State private var scene: SCNScene?
     @State private var loaded = false
 
@@ -52,7 +67,16 @@ struct ModelView: View {
         }
         .task {
             scene = try? SCNScene(url: url, options: nil)
+            applyWireframe()
             loaded = true
+        }
+        .onChange(of: wireframe) { _, _ in applyWireframe() }
+    }
+
+    /// Shows the mesh as polygon edges (lines) or as solid surfaces.
+    private func applyWireframe() {
+        scene?.rootNode.enumerateHierarchy { node, _ in
+            node.geometry?.materials.forEach { $0.fillMode = wireframe ? .lines : .fill }
         }
     }
 }
