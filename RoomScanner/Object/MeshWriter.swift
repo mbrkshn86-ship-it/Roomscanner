@@ -24,8 +24,15 @@ enum MeshWriter {
                                              bytesPerComponent: MemoryLayout<Float>.size, dataOffset: 0,
                                              dataStride: MemoryLayout<Float>.size * 4))
         }
-        let indices = mesh.faces.flatMap { [$0.x, $0.y, $0.z] }
-        let element = SCNGeometryElement(indices: indices, primitiveType: .triangles)
+        let element: SCNGeometryElement
+        if mesh.isPointCloud {
+            element = SCNGeometryElement(indices: (0..<UInt32(mesh.vertices.count)).map { $0 }, primitiveType: .point)
+            element.pointSize = 4
+            element.minimumPointScreenSpaceRadius = 1.5
+            element.maximumPointScreenSpaceRadius = 6
+        } else {
+            element = SCNGeometryElement(indices: mesh.faces.flatMap { [$0.x, $0.y, $0.z] }, primitiveType: .triangles)
+        }
         let geometry = SCNGeometry(sources: sources, elements: [element])
         let material = SCNMaterial()
         material.diffuse.contents = mesh.hasColors ? UIColor.white : UIColor(white: 0.8, alpha: 1)
@@ -33,6 +40,13 @@ enum MeshWriter {
         material.isDoubleSided = true
         geometry.materials = [material]
         return SCNNode(geometry: geometry)
+    }
+
+    /// The mesh's corners only, drawn as dots (the "Dots" view).
+    static func dotsNode(for mesh: MeshData) -> SCNNode {
+        var dots = mesh
+        dots.faces = []
+        return node(for: dots)
     }
 
     /// Moves the mesh so it stands on the origin (centre in x/z, bottom at y = 0).
@@ -46,7 +60,7 @@ enum MeshWriter {
 
     /// Writes the mesh as a .usdz file (already centred by the caller or not).
     static func writeUSDZ(_ mesh: MeshData, to url: URL) throws {
-        guard !mesh.isEmpty else { throw MeshWriterError.empty }
+        guard !mesh.hasNothing else { throw MeshWriterError.empty }
         let scene = SCNScene()
         scene.rootNode.addChildNode(node(for: centred(mesh)))
         try? FileManager.default.removeItem(at: url)

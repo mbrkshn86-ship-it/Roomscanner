@@ -10,6 +10,10 @@ struct MeshData: Equatable, Codable {
     var colors: [SIMD3<Float>] = []
 
     var isEmpty: Bool { faces.isEmpty }
+    /// Dots only (from LiDAR dots mode): vertices with no faces.
+    var isPointCloud: Bool { faces.isEmpty && !vertices.isEmpty }
+    /// Nothing worth saving: no triangles and no dots.
+    var hasNothing: Bool { faces.isEmpty && vertices.isEmpty }
     var hasColors: Bool { !colors.isEmpty && colors.count == vertices.count }
 
     /// Adds another mesh piece; its face indices are shifted past the existing vertices.

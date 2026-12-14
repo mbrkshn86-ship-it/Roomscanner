@@ -1,8 +1,29 @@
 import SwiftUI
 
+/// The three LiDAR object scan modes.
+enum ObjectScanMode {
+    case polygons, colours, dots
+
+    var title: String {
+        switch self {
+        case .polygons: return "LiDAR polygons"
+        case .colours: return "Real colours"
+        case .dots: return "LiDAR dots"
+        }
+    }
+
+    var kind: ScanKind {
+        switch self {
+        case .polygons: return .objectPolygons
+        case .colours: return .objectColor
+        case .dots: return .objectDots
+        }
+    }
+}
+
 #if targetEnvironment(simulator)
 struct PolygonCaptureScreen: View {
-    var colorize = false
+    var mode: ObjectScanMode = .polygons
     var body: some View {
         UnsupportedView(title: "Not on the simulator", message: "LiDAR scanning needs a real iPhone.")
     }
@@ -14,7 +35,8 @@ import RealityKit
 /// LiDAR object scanning: the live mesh over the camera, a box standing on the table around the
 /// object, and (in Real colours mode) camera colours painted onto the mesh.
 final class LiDARObjectController: NSObject, ObservableObject, ARSessionDelegate {
-    let colorize: Bool
+    let mode: ObjectScanMode
+    var colorize: Bool { mode != .polygons }
     let arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
 
     /// Point on the table (or floor) under the object; the box stands on it.
@@ -23,8 +45,10 @@ final class LiDARObjectController: NSObject, ObservableObject, ARSessionDelegate
     @Published var cutSurface = true
     @Published private(set) var capturedTriangles = 0
     @Published private(set) var colouredSpots = 0
+    @Published private(set) var dots = 0
 
     private var grid = ColorGrid()
+    private var cloud = PointCloud()
     private var lastUpdate: TimeInterval = 0
     private let anchor = AnchorEntity(world: .zero)
     private let box = ModelEntity(mesh: .generateBox(size: 1),
@@ -35,8 +59,8 @@ final class LiDARObjectController: NSObject, ObservableObject, ARSessionDelegate
 
     static var isSupported: Bool { ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) }
 
-    init(colorize: Bool) {
-        self.colorize = colorize
+    init(mode: ObjectScanMode) {
+        self.mode = mode
         super.init()
     }
 
@@ -65,6 +89,7 @@ final class LiDARObjectController: NSObject, ObservableObject, ARSessionDelegate
         let surface = surfaceHeight(under: p) ?? (p.y - boxSize / 2)
         base = SIMD3(p.x, surface, p.z)
         grid = ColorGrid()
+        cloud = PointCloud()
         updateBox()
     }
 
@@ -93,8 +118,13 @@ final class LiDARObjectController: NSObject, ObservableObject, ARSessionDelegate
     // MARK: Live updates
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
-        guard base != nil, frame.timestamp - lastUpdate > 0.4 else { return }
+        guard base != nil, frame.timestamp - lastUpdate > (mode == .dots ? 0.2 : 0.4) else { return }
         lastUpdate = frame.timestamp
+        if mode == .dots {
+            collectDots(frame)
+            dots = cloud.count
+            return
+        }
         let mesh = objectMesh(from: frame)
         capturedTriangles = mesh.faces.count
         if colorize {
@@ -105,6 +135,7 @@ final class LiDARObjectController: NSObject, ObservableObject, ARSessionDelegate
 
     /// The finished object, coloured in Real colours mode.
     func finishedMesh() -> MeshData {
+        if mode == .dots { return cloud.mesh }
         guard let frame = arView.session.currentFrame else { return MeshData() }
         let mesh = objectMesh(from: frame)
         return colorize ? grid.colorize(mesh) : mesh
@@ -152,6 +183,56 @@ final class LiDARObjectController: NSObject, ObservableObject, ARSessionDelegate
             mesh.append(vertices: vertices, faces: faces)
         }
         return mesh
+    }
+
+    /// Turns the LiDAR depth image into coloured dots inside the box (high-confidence depth only).
+    private func collectDots(_ frame: ARFrame) {
+        guard let base, let center, let depthData = frame.sceneDepth else { return }
+        let depthMap = depthData.depthMap
+        let image = frame.capturedImage
+        guard CVPixelBufferGetPlaneCount(image) >= 2 else { return }
+        CVPixelBufferLockBaseAddress(depthMap, .readOnly)
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        let confidenceMap = depthData.confidenceMap
+        if let confidenceMap { CVPixelBufferLockBaseAddress(confidenceMap, .readOnly) }
+        defer {
+            CVPixelBufferUnlockBaseAddress(depthMap, .readOnly)
+            CVPixelBufferUnlockBaseAddress(image, .readOnly)
+            if let confidenceMap { CVPixelBufferUnlockBaseAddress(confidenceMap, .readOnly) }
+        }
+        guard let depthBase = CVPixelBufferGetBaseAddress(depthMap)?.assumingMemoryBound(to: Float32.self),
+              let yPlane = CVPixelBufferGetBaseAddressOfPlane(image, 0)?.assumingMemoryBound(to: UInt8.self),
+              let cPlane = CVPixelBufferGetBaseAddressOfPlane(image, 1)?.assumingMemoryBound(to: UInt8.self) else { return }
+        let confBase = confidenceMap.flatMap { CVPixelBufferGetBaseAddress($0)?.assumingMemoryBound(to: UInt8.self) }
+        let confRow = confidenceMap.map { CVPixelBufferGetBytesPerRow($0) } ?? 0
+
+        let dw = CVPixelBufferGetWidth(depthMap), dh = CVPixelBufferGetHeight(depthMap)
+        let dRow = CVPixelBufferGetBytesPerRow(depthMap) / MemoryLayout<Float32>.size
+        let iw = CVPixelBufferGetWidthOfPlane(image, 0), ih = CVPixelBufferGetHeightOfPlane(image, 0)
+        let yRow = CVPixelBufferGetBytesPerRowOfPlane(image, 0), cRow = CVPixelBufferGetBytesPerRowOfPlane(image, 1)
+        let k = frame.camera.intrinsics
+        let fx = k[0][0], fy = k[1][1], cx = k[2][0], cy = k[2][1]
+        let sx = Float(iw) / Float(dw), sy = Float(ih) / Float(dh)
+        let toWorld = frame.camera.transform
+        let half = boxSize / 2
+        let lo = SIMD3<Float>(center.x - half, base.y + (cutSurface ? 0.008 : -0.01), center.z - half)
+        let hi = center + SIMD3(repeating: half)
+
+        for dy in 0..<dh {
+            for dx in 0..<dw {
+                if let confBase, confBase[dy * confRow + dx] < 2 { continue } // 2 = ARConfidenceLevel.high
+                let d = depthBase[dy * dRow + dx]
+                guard d > 0.1, d < 2.0 else { continue }
+                let u = (Float(dx) + 0.5) * sx, v = (Float(dy) + 0.5) * sy
+                let local = PointCloud.unproject(u: u, v: v, depth: d, fx: fx, fy: fy, cx: cx, cy: cy)
+                let w4 = toWorld * SIMD4(local.x, local.y, local.z, 1)
+                let w = SIMD3(w4.x, w4.y, w4.z)
+                guard all(w .>= lo), all(w .<= hi) else { continue }
+                let px = min(iw - 1, Int(u)), py = min(ih - 1, Int(v))
+                let c = (py / 2) * cRow + (px / 2) * 2
+                cloud.add(w, color: ColorGrid.rgb(y: yPlane[py * yRow + px], cb: cPlane[c], cr: cPlane[c + 1]))
+            }
+        }
     }
 
     /// Reads the camera colour at each visible vertex. The LiDAR depth image is used to skip
@@ -211,7 +292,7 @@ private struct LiDARARView: UIViewRepresentable {
 }
 
 struct PolygonCaptureScreen: View {
-    var colorize = false
+    var mode: ObjectScanMode = .polygons
     @EnvironmentObject private var store: ScanStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var controller: LiDARObjectController
@@ -220,9 +301,9 @@ struct PolygonCaptureScreen: View {
     @State private var name = ""
     @State private var errorText: String?
 
-    init(colorize: Bool) {
-        self.colorize = colorize
-        _controller = StateObject(wrappedValue: LiDARObjectController(colorize: colorize))
+    init(mode: ObjectScanMode) {
+        self.mode = mode
+        _controller = StateObject(wrappedValue: LiDARObjectController(mode: mode))
     }
 
     var body: some View {
@@ -242,9 +323,10 @@ struct PolygonCaptureScreen: View {
                 HStack {
                     Button("Cancel") { controller.stop(); dismiss() }
                     Spacer()
-                    Text(colorize ? "Real colours" : "LiDAR polygons").font(.headline)
+                    Text(mode.title).font(.headline)
                     Spacer()
-                    Button("Done") { finish() }.bold().disabled(controller.capturedTriangles == 0)
+                    Button("Done") { finish() }.bold()
+                        .disabled(mode == .dots ? controller.dots == 0 : controller.capturedTriangles == 0)
                 }
                 .padding()
                 .background(.ultraThinMaterial)
@@ -285,8 +367,12 @@ struct PolygonCaptureScreen: View {
                 }
                 Toggle("Cut away the table", isOn: $controller.cutSurface)
                 HStack {
-                    Label("\(controller.capturedTriangles) triangles", systemImage: "triangle")
-                    if colorize {
+                    if mode == .dots {
+                        Label("\(controller.dots) dots", systemImage: "circle.dotted")
+                    } else {
+                        Label("\(controller.capturedTriangles) triangles", systemImage: "triangle")
+                    }
+                    if mode == .colours {
                         Spacer()
                         Label("\(controller.colouredSpots) colour spots", systemImage: "paintpalette")
                     }
@@ -300,7 +386,7 @@ struct PolygonCaptureScreen: View {
 
     private func finish() {
         let mesh = controller.finishedMesh()
-        if mesh.isEmpty {
+        if mesh.hasNothing || (mode != .dots && mesh.isEmpty) {
             errorText = MeshWriterError.empty.localizedDescription + " Walk around the object a bit more, or make the box bigger."
         } else {
             result = mesh
@@ -316,7 +402,7 @@ struct PolygonCaptureScreen: View {
         do {
             try MeshWriter.writeUSDZ(mesh, to: tmp)
             try store.save(name: name, plan: .none, roomJSON: nil, usdzURL: tmp, isMerged: false,
-                           kind: colorize ? .objectColor : .objectPolygons,
+                           kind: mode.kind,
                            size: MeshMath.size(of: mesh), mesh: MeshWriter.centred(mesh))
             dismiss()
         } catch {
