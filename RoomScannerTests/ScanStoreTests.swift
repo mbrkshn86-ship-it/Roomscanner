@@ -47,6 +47,25 @@ final class ScanStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.folder(for: meta.id).path))
     }
 
+    func testLegacyMetaDecodesAsRoom() throws {
+        let json = #"{"id":"6F1D7A39-1E0B-4C55-9D6A-2B1C3D4E5F60","name":"Salon","created":700000000,"area":12.5,"isMerged":false}"#
+        let meta = try JSONDecoder().decode(ScanMeta.self, from: Data(json.utf8))
+        XCTAssertEqual(meta.kind, .room)
+        XCTAssertNil(meta.size)
+        XCTAssertEqual(meta.name, "Salon")
+    }
+
+    func testSaveObjectKindAndSize() throws {
+        let store = ScanStore(root: root)
+        let empty = PlanGeometry(walls: [], floors: [], area: 0)
+        let meta = try store.save(name: "", plan: empty, roomJSON: nil, usdzURL: nil, isMerged: false,
+                                  kind: .objectPolygons, size: [0.3, 0.2, 0.4])
+        XCTAssertEqual(meta.name, "Object 1")
+        let again = ScanStore(root: root).scans.first
+        XCTAssertEqual(again?.kind, .objectPolygons)
+        XCTAssertEqual(again?.size, SIMD3<Float>(0.3, 0.2, 0.4))
+    }
+
     func testCorruptFolderSkipped() throws {
         let store = ScanStore(root: root)
         try store.save(name: "Good", plan: samplePlan(), roomJSON: nil, usdzURL: nil, isMerged: false)

@@ -8,6 +8,12 @@ final class ExporterTests: XCTestCase {
         XCTAssertEqual(Exporter.fileSafe("  "), "Room")
     }
 
+    func testExportKindsForObject() {
+        XCTAssertEqual(Exporter.formats(for: .objectPolygons), ["usdz", "obj", "stl"])
+        XCTAssertEqual(Exporter.formats(for: .objectModel), ["usdz", "obj", "stl"])
+        XCTAssertEqual(Exporter.formats(for: .room), ["usdz", "obj", "pdf"])
+    }
+
     func testPDFWritten() throws {
         let plan = PlanGeometry(walls: [.init(a: [0, 0], b: [4, 0]), .init(a: [4, 0], b: [4, 3])],
                                 floors: [[[0, 0], [4, 0], [4, 3], [0, 3]]], area: 12)
