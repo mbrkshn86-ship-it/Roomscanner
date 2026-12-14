@@ -41,6 +41,8 @@ struct ScanListView: View {
                                 }
                                 if scan.kind == .objectPolygons {
                                     Image(systemName: "triangle").foregroundStyle(.secondary)
+                                } else if scan.kind == .objectDots {
+                                    Image(systemName: "circle.dotted").foregroundStyle(.secondary)
                                 } else if scan.kind == .objectColor {
                                     Image(systemName: "paintpalette").foregroundStyle(.secondary)
                                 } else if scan.kind == .objectModel {
@@ -97,12 +99,14 @@ struct ScanListView: View {
             .fullScreenCover(isPresented: $showCapture) { CaptureScreen() }
             .fullScreenCover(item: $objectMode) { mode in
                 switch mode {
-                case .objectPolygons: PolygonCaptureScreen(colorize: false)
-                case .objectColor: PolygonCaptureScreen(colorize: true)
+                case .objectPolygons: PolygonCaptureScreen(mode: .polygons)
+                case .objectColor: PolygonCaptureScreen(mode: .colours)
+                case .objectDots: PolygonCaptureScreen(mode: .dots)
                 default: PhotoCaptureScreen()
                 }
             }
             .confirmationDialog("Scan an object", isPresented: $askObjectMode, titleVisibility: .visible) {
+                Button("LiDAR dots (most detail)") { objectMode = .objectDots }
                 Button("LiDAR polygons") { objectMode = .objectPolygons }
                 Button("Real colours") { objectMode = .objectColor }
                 if PhotoCaptureScreen.isAvailable {
@@ -110,7 +114,7 @@ struct ScanListView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("LiDAR polygons shows the raw mesh. Real colours paints it with what the camera sees. Both work best on objects from about 20 cm up.")
+                Text("LiDAR dots collects coloured points straight from the depth camera. Polygons and Real colours build a surface; they work best on objects from about 20 cm up.")
             }
             .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Name", text: $newName)
